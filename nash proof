@@ -1,0 +1,1310 @@
+import React, { useState, useEffect } from 'react';
+import { initializeApp } from 'firebase/app';
+import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from 'firebase/auth';
+import { getFirestore, doc, onSnapshot, setDoc, getDoc, collection, query } from 'firebase/firestore';
+
+// Global variables for Firebase configuration, provided by the Canvas environment.
+const firebaseConfig = typeof __firebase_config !== 'undefined' ? JSON.parse(__firebase_config) : {};
+const initialAuthToken = typeof __initial_auth_token !== 'undefined' ? __initial_auth_token : null;
+const appId = typeof __app_id !== 'undefined' ? __app_id : 'default-app-id';
+
+// Datos del menú de sushi con categorías, URLs de imágenes reales, alérgenos y opciones de personalización
+const sushiMenuData = [
+  // --- Rollos Sencillos (2) ---
+  {
+    "id": "CaliforniaRoll",
+    "name": "Maki California Roll",
+    "description": "Aguacate, pepino, surimi y masago, envuelto en arroz y alga nori.",
+    "price": 8.75,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/ca/California_Roll.jpg/1280px-California_Roll.jpg",
+    "category": "Rollos Sencillos",
+    "allergens": ["Mariscos", "Huevo", "Soya"],
+    "customizationFields": []
+  },
+  {
+    "id": "MakyRoll",
+    "name": "Maky Roll (Pepino)",
+    "description": "Fino rollo de pepino y arroz, envuelto en alga nori.",
+    "price": 7.00,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Maky+Roll",
+    "category": "Rollos Sencillos",
+    "allergens": [],
+    "customizationFields": []
+  },
+
+  // --- Rollos Premium (3) ---
+  {
+    "id": "DragonRoll",
+    "name": "Dragon Roll",
+    "description": "Anguila, pepino, aguacate y salsa unagi, cubierto con aguacate.",
+    "price": 14.00,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/1f/Dragon_Roll.jpg/1280px-Dragon_Roll.jpg",
+    "category": "Rollos Premium",
+    "allergens": ["Pescado", "Soya"],
+    "customizationFields": [
+      { "type": "checkbox", "name": "extraSalsaUnagi", "label": "Extra salsa unagi", "required": false }
+    ]
+  },
+  {
+    "id": "RainbowRoll",
+    "name": "Rainbow Roll",
+    "description": "Rollo cubierto con una variedad de pescados frescos y aguacate.",
+    "price": 13.50,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Rainbow+Roll",
+    "category": "Rollos Premium",
+    "allergens": ["Pescado"],
+    "customizationFields": []
+  },
+  {
+    "id": "VolcanoRoll",
+    "name": "Volcano Roll",
+    "description": "Rollo de cangrejo y aguacate, cubierto con ensalada de cangrejo picante y masago.",
+    "price": 12.50,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Volcano+Roll",
+    "category": "Rollos Premium",
+    "allergens": ["Mariscos", "Soya"],
+    "customizationFields": [
+      { "type": "checkbox", "name": "extraPicante", "label": "Extra picante", "required": false }
+    ]
+  },
+
+  // --- Rollos Empanizados (1) ---
+  {
+    "id": "CrunchyRoll",
+    "name": "Crunchy Roll",
+    "description": "Camarón tempura, aguacate y queso crema, empanizado y frito, con salsa de anguila.",
+    "price": 10.50,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Crunchy+Roll",
+    "category": "Rollos Empanizados",
+    "allergens": ["Mariscos", "Lácteos", "Trigo"],
+    "customizationFields": []
+  },
+
+  // --- Rollos Especiales (12 para alcanzar 17 regulares + 1 empanizado = 18 total) ---
+  { "id": "EspRoll1", "name": "Rollo Especial de Salmón Picante", "description": "Salmón picante, pepino y aguacate.", "price": 10.00, "image": "https://placehold.co/1280x720/ffe3bf/333?text=Esp+Roll+1", "category": "Rollos Especiales", "allergens": ["Pescado"], "customizationFields": [] },
+  { "id": "EspRoll2", "name": "Rollo de Camarón Tempura", "description": "Camarón tempura, aguacate y salsa de anguila.", "price": 9.50, "image": "https://placehold.co/1280x720/ffe3bf/333?text=Esp+Roll+2", "category": "Rollos Especiales", "allergens": ["Mariscos"], "customizationFields": [] },
+  { "id": "EspRoll3", "name": "Rollo de Atún Cremoso", "description": "Atún, queso crema y cebollín.", "price": 9.00, "image": "https://placehold.co/1280x720/ffe3bf/333?text=Esp+Roll+3", "category": "Rollos Especiales", "allergens": ["Pescado", "Lácteos"], "customizationFields": [] },
+  { "id": "EspRoll4", "name": "Rollo Vegetariano Deluxe", "description": "Variedad de vegetales frescos y tofu.", "price": 8.00, "image": "https://placehold.co/1280x720/ffe3bf/333?text=Esp+Roll+4", "category": "Rollos Especiales", "allergens": ["Soya"], "customizationFields": [] },
+  { "id": "EspRoll5", "name": "Rollo de Pollo Teriyaki", "description": "Pollo teriyaki, aguacate y sésamo.", "price": 9.00, "image": "https://placehold.co/1280x720/ffe3bf/333?text=Esp+Roll+5", "category": "Rollos Especiales", "allergens": ["Soya", "Sésamo"], "customizationFields": [] },
+  { "id": "EspRoll6", "name": "Rollo de Pulpo Picante", "description": "Pulpo, pepino y salsa picante.", "price": 11.00, "image": "https://placehold.co/1280x720/ffe3bf/333?text=Esp+Roll+6", "category": "Rollos Especiales", "allergens": ["Mariscos"], "customizationFields": [] },
+  { "id": "EspRoll7", "name": "Rollo de Salmón y Mango", "description": "Salmón fresco, mango y aguacate.", "price": 10.50, "image": "https://placehold.co/1280x720/ffe3bf/333?text=Esp+Roll+7", "category": "Rollos Especiales", "allergens": ["Pescado"], "customizationFields": [] },
+  { "id": "EspRoll8", "name": "Rollo de Anguila y Pepino", "description": "Anguila asada, pepino y salsa de anguila.", "price": 12.00, "image": "https://placehold.co/1280x720/ffe3bf/333?text=Esp+Roll+8", "category": "Rollos Especiales", "allergens": ["Pescado"], "customizationFields": [] },
+  { "id": "EspRoll9", "name": "Rollo de Camarón y Espárragos", "description": "Camarón cocido, espárragos y mayonesa japonesa.", "price": 9.75, "image": "https://placehold.co/1280x720/ffe3bf/333?text=Esp+Roll+9", "category": "Rollos Especiales", "allergens": ["Mariscos", "Huevo"], "customizationFields": [] },
+  { "id": "EspRoll10", "name": "Rollo de Atún y Aguacate", "description": "Atún fresco y aguacate.", "price": 11.50, "image": "https://placehold.co/1280x720/ffe3bf/333?text=Esp+Roll+10", "category": "Rollos Especiales", "allergens": ["Pescado"], "customizationFields": [] },
+  { "id": "EspRoll11", "name": "Rollo de Cangrejo y Pepino", "description": "Surimi, pepino y aguacate.", "price": 8.50, "image": "https://placehold.co/1280x720/ffe3bf/333?text=Esp+Roll+11", "category": "Rollos Especiales", "allergens": ["Mariscos"], "customizationFields": [] },
+  { "id": "EspRoll12", "name": "Rollo de Salmón y Queso", "description": "Salmón, queso crema y aguacate.", "price": 9.25, "image": "https://placehold.co/1280x720/ffe3bf/333?text=Esp+Roll+12", "category": "Rollos Especiales", "allergens": ["Pescado", "Lácteos"], "customizationFields": [] },
+
+  // --- Sashimi ---
+  {
+    "id": "SashimiTuna",
+    "name": "Sashimi de Atún",
+    "description": "Delicados cortes de atún rojo fresco.",
+    "price": 12.00,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/6/6b/Sashimi_set_%282%29.jpg/1280px-Sashimi_set_%282%29.jpg",
+    "category": "Sashimi",
+    "allergens": ["Pescado"],
+    "customizationFields": []
+  },
+  // --- Nigiris ---
+  {
+    "id": "NigiriSalmon",
+    "name": "Nigiri de Salmón",
+    "description": "Fino corte de salmón fresco sobre arroz de sushi.",
+    "price": 4.50,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/1a/Salmon_Nigiri.jpg/1280px-Salmon_Nigiri.jpg",
+    "category": "Nigiris",
+    "allergens": ["Pescado"],
+    "customizationFields": []
+  },
+  {
+    "id": "NigiriTuna",
+    "name": "Nigiri de Atún",
+    "description": "Fino corte de atún fresco sobre arroz de sushi.",
+    "price": 4.75,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Nigiri+Atun",
+    "category": "Nigiris",
+    "allergens": ["Pescado"],
+    "customizationFields": []
+  },
+
+  // --- Ramen (Compactado) ---
+  {
+    "id": "Ramen",
+    "name": "Ramen",
+    "description": "Elige tu caldo (Shoyu o Miso), tamaño y proteína (Chashu, Pollo o Camarón).",
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d2/Tonkotsu_ramen_at_Ramen_Nagi.jpg/1280px-Tonkotsu_ramen_at_Ramen_Nagi.jpg",
+    "category": "Ramen",
+    "allergens": ["Trigo", "Soya"],
+    "customizationFields": [
+      {
+        "type": "radio",
+        "name": "broth",
+        "label": "Tipo de Caldo",
+        "options": ["Shoyu", "Miso"],
+        "required": true
+      },
+      {
+        "type": "radio",
+        "name": "size",
+        "label": "Tamaño",
+        "options": [
+          {"label": "Chico", "value": "Chico", "price": 95.00},
+          {"label": "Grande", "value": "Grande", "price": 175.00}
+        ],
+        "required": true
+      },
+      {
+        "type": "radio",
+        "name": "protein",
+        "label": "Proteína",
+        "options": ["Chashu", "Pollo", "Camarón"],
+        "required": true
+      },
+      {
+        "type": "checkbox",
+        "name": "rayu",
+        "label": "Agregar Rayu (+$10)",
+        "price": 10.00,
+        "required": false
+      }
+    ]
+  },
+  {
+    "id": "RamenVegetariano",
+    "name": "Ramen Vegetariano",
+    "description": "Elige tu caldo (Shoyu o Miso) y tamaño, con vegetales frescos.",
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/07/Vegetarian_ramen.jpg/1280px-Vegetarian_ramen.jpg",
+    "category": "Ramen",
+    "allergens": ["Trigo", "Soya"],
+    "customizationFields": [
+      {
+        "type": "radio",
+        "name": "broth",
+        "label": "Tipo de Caldo",
+        "options": ["Shoyu", "Miso"],
+        "required": true
+      },
+      {
+        "type": "radio",
+        "name": "size",
+        "label": "Tamaño",
+        "options": [
+          {"label": "Chico", "value": "Chico", "price": 80.00},
+          {"label": "Grande", "value": "Grande", "price": 150.00}
+        ],
+        "required": true
+      },
+      {
+        "type": "checkbox",
+        "name": "rayu",
+        "label": "Agregar Rayu (+$10)",
+        "price": 10.00,
+        "required": false
+      }
+    ]
+  },
+
+  // --- Cheese Balls (Nueva Categoría) ---
+  {
+    "id": "CheeseBalls1",
+    "name": "Cheese Balls",
+    "description": "4 deliciosas esferas de arroz rellenas de queso manchego y queso philadelphia tempurizadas.",
+    "price": 60.00,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Cheese+Balls",
+    "category": "Cheese Balls",
+    "allergens": ["Lácteos", "Trigo"],
+    "customizationFields": []
+  },
+
+  // --- Onigiris (Nueva Categoría) ---
+  {
+    "id": "OnigiriSmall1",
+    "name": "Onigiri Pequeño (1 pza)",
+    "description": "Onigiri de arroz japonés, tamaño pequeño. Elige tu sabor.",
+    "price": 40.00,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Onigiri+Pequeno",
+    "category": "Onigiris",
+    "allergens": [],
+    "customizationFields": [
+      {
+        "type": "select",
+        "name": "flavor",
+        "label": "Sabor",
+        "options": ["Salmón", "Atún", "Pollo Teriyaki"],
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "OnigiriSmall3x",
+    "name": "Promo Onigiri Pequeño (3 pzas)",
+    "description": "3 Onigiris de arroz japonés, tamaño pequeño. Elige tus sabores.",
+    "price": 110.00,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Onigiri+Pequeno+3x",
+    "category": "Onigiris",
+    "allergens": [],
+    "customizationFields": [
+      {
+        "type": "select-multiple",
+        "name": "flavors",
+        "label": "Sabores",
+        "options": ["Salmón", "Atún", "Pollo Teriyaki"],
+        "requiredCount": 3
+      }
+    ]
+  },
+  {
+    "id": "OnigiriClassic1",
+    "name": "Onigiri Clásico (1 pza)",
+    "description": "Onigiri de arroz japonés, tamaño clásico. Elige tu sabor.",
+    "price": 30.00,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Onigiri+Clasico",
+    "category": "Onigiris",
+    "allergens": [],
+    "customizationFields": [
+      {
+        "type": "select",
+        "name": "flavor",
+        "label": "Sabor",
+        "options": ["Salmón", "Atún", "Pollo Teriyaki"],
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "OnigiriClassic3x",
+    "name": "Promo Onigiri Clásico (3 pzas)",
+    "description": "3 Onigiris de arroz japonés, tamaño clásico. Elige tus sabores.",
+    "price": 80.00,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Onigiri+Clasico+3x",
+    "category": "Onigiris",
+    "allergens": [],
+    "customizationFields": [
+      {
+        "type": "select-multiple",
+        "name": "flavors",
+        "label": "Sabores",
+        "options": ["Salmón", "Atún", "Pollo Teriyaki"],
+        "requiredCount": 3
+      }
+    ]
+  },
+  {
+    "id": "OnigiriFriedSmall",
+    "name": "Onigiri Frito Pequeño",
+    "description": "Onigiri de arroz japonés frito, tamaño pequeño. Elige tu sabor.",
+    "price": 45.00,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Onigiri+Frito+Pequeno",
+    "category": "Onigiris",
+    "allergens": ["Trigo"],
+    "customizationFields": [
+      {
+        "type": "select",
+        "name": "flavor",
+        "label": "Sabor",
+        "options": ["Salmón", "Atún", "Pollo Teriyaki"],
+        "required": true
+      }
+    ]
+  },
+  {
+    "id": "OnigiriFriedClassic",
+    "name": "Onigiri Frito Clásico",
+    "description": "Onigiri de arroz japonés frito, tamaño clásico. Elige tu sabor.",
+    "price": 35.00,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Onigiri+Frito+Clasico",
+    "category": "Onigiris",
+    "allergens": ["Trigo"],
+    "customizationFields": [
+      {
+        "type": "select",
+        "name": "flavor",
+        "label": "Sabor",
+        "options": ["Salmón", "Atún", "Pollo Teriyaki"],
+        "required": true
+      }
+    ]
+  },
+
+  // --- Kushiages (Nueva Categoría) ---
+  {
+    "id": "KushiageManchego1",
+    "name": "Kushiage de Queso Manchego (1 pza)",
+    "description": "Brocheta frita de queso manchego.",
+    "price": 25.00,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Kushiage+Manchego",
+    "category": "Kushiages",
+    "allergens": ["Lácteos", "Trigo"],
+    "customizationFields": []
+  },
+  {
+    "id": "KushiageManchego3x",
+    "name": "Kushiage de Queso Manchego (3 pzas)",
+    "description": "3 Brochetas fritas de queso manchego.",
+    "price": 70.00,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Kushiage+Manchego+3x",
+    "category": "Kushiages",
+    "allergens": ["Lácteos", "Trigo"],
+    "customizationFields": []
+  },
+  {
+    "id": "KushiagePlatano1",
+    "name": "Kushiage de Plátano (1 pza)",
+    "description": "Brocheta frita de plátano.",
+    "price": 25.00,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Kushiage+Platano",
+    "category": "Kushiages",
+    "allergens": ["Trigo"],
+    "customizationFields": []
+  },
+  {
+    "id": "KushiagePlatano3x",
+    "name": "Kushiage de Plátano (3 pzas)",
+    "description": "3 Brochetas fritas de plátano.",
+    "price": 70.00,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Kushiage+Platano+3x",
+    "category": "Kushiages",
+    "allergens": ["Trigo"],
+    "customizationFields": []
+  },
+  {
+    "id": "KushiageCamaronManchego1",
+    "name": "Kushiage de Camarón Manchego (1 pza)",
+    "description": "Brocheta frita de camarón y queso manchego.",
+    "price": 28.00,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Kushiage+Camaron",
+    "category": "Kushiages",
+    "allergens": ["Mariscos", "Lácteos", "Trigo"],
+    "customizationFields": []
+  },
+  {
+    "id": "KushiageCamaronManchego3x",
+    "name": "Kushiage de Camarón Manchego (3 pzas)",
+    "description": "3 Brochetas fritas de camarón y queso manchego.",
+    "price": 80.00,
+    "image": "https://placehold.co/1280x720/ffe3bf/333?text=Kushiage+Camaron+3x",
+    "category": "Kushiages",
+    "allergens": ["Mariscos", "Lácteos", "Trigo"],
+    "customizationFields": []
+  },
+
+  // --- Yakimeshi (Existente) ---
+  {
+    "id": "YakimeshiPollo",
+    "name": "Yakimeshi de Pollo",
+    "description": "Arroz frito con pollo, verduras y salsa de soya.",
+    "price": 9.00,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/e/e9/Chicken_fried_rice.jpg/1280px-Chicken_fried_rice.jpg",
+    "category": "Yakimeshi",
+    "allergens": ["Soya", "Huevo", "Trigo"],
+    "customizationFields": [
+      { "type": "checkbox", "name": "sinCebolla", "label": "Sin cebolla", "required": false },
+      { "type": "checkbox", "name": "extraPollo", "label": "Extra pollo", "required": false }
+    ]
+  },
+  {
+    "id": "YakimeshiCamaron",
+    "name": "Yakimeshi de Camarón",
+    "description": "Arroz frito con camarones, verduras y un toque de mantequilla.",
+    "price": 10.50,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b3/Shrimp_fried_rice.jpg/1280px-Shrimp_fried_rice.jpg",
+    "category": "Yakimeshi",
+    "allergens": ["Mariscos", "Soya", "Huevo", "Trigo"],
+    "customizationFields": [
+      { "type": "checkbox", "name": "sinCebolla", "label": "Sin cebolla", "required": false },
+      { "type": "checkbox", "name": "extraCamaron", "label": "Extra camarón", "required": false }
+    ]
+  },
+
+  // --- Gohan (Existente) ---
+  {
+    "id": "GohanNatural",
+    "name": "Gohan Natural",
+    "description": "Arroz blanco al vapor, perfecto para acompañar.",
+    "price": 3.00,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/2/22/Steamed_rice.jpg/1280px-Steamed_rice.jpg",
+    "category": "Gohan",
+    "allergens": [],
+    "customizationFields": []
+  },
+  {
+    "id": "GohanTampico",
+    "name": "Gohan con Tampico",
+    "description": "Arroz blanco con aderezo tampico y aguacate.",
+    "price": 5.50,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/5/5e/Japanese_rice_with_fish_roe.jpg/1280px-Japanese_rice_with_fish_roe.jpg",
+    "category": "Gohan",
+    "allergens": ["Mariscos", "Huevo"],
+    "customizationFields": [
+      { "type": "checkbox", "name": "sinAguacate", "label": "Sin aguacate", "required": false },
+      { "type": "checkbox", "name": "extraTampico", "label": "Extra tampico", "required": false }
+    ]
+  },
+
+  // --- Charolas (Existente) ---
+  {
+    "id": "CharolaMixta",
+    "name": "Charola Mixta (20 pzas)",
+    "description": "Selección variada de nigiris y makis. Si deseas cambiar la proteína o elegir rollos específicos, se agregará $20 por cada cambio (10 bocados). Los rollos fritos tienen un costo adicional de $20 por cada uno (10 bocados). Tiempo estimado de preparación: 50 min a 1 hora.",
+    "price": 25.00,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/7/7b/Sushi_platter.jpg/1280px-Sushi_platter.jpg",
+    "category": "Charolas",
+    "allergens": ["Pescado", "Mariscos", "Soya"],
+    "customizationFields": []
+  },
+  {
+    "id": "CharolaFamiliar",
+    "name": "Charola Familiar (40 pzas)",
+    "description": "Gran variedad para compartir, incluye rolls especiales. Si deseas cambiar la proteína o elegir rollos específicos, se agregará $20 por cada cambio (10 bocados). Los rollos fritos tienen un costo adicional de $20 por cada uno (10 bocados). Tiempo estimado de preparación: 50 min a 1 hora.",
+    "price": 45.00,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/18/Sushi_platter_2.jpg/1280px-Sushi_platter_2.jpg",
+    "category": "Charolas",
+    "allergens": ["Pescado", "Mariscos", "Soya"],
+    "customizationFields": []
+  },
+
+  // --- Bebidas (Existente) ---
+  {
+    "id": "AguaEmbotellada",
+    "name": "Agua Embotellada",
+    "description": "Agua purificada natural.",
+    "price": 2.00,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d4/Plastic_bottle_of_water.jpg/1280px-Plastic_bottle_of_water.jpg",
+    "category": "Bebidas",
+    "allergens": [],
+    "customizationFields": []
+  },
+  {
+    "id": "RefrescoVariado",
+    "name": "Refresco (Variado)",
+    "description": "Coca-Cola, Sprite, Fanta.",
+    "price": 3.50,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/d/d1/Coca-Cola_can_2017.jpg/1280px-Coca-Cola_can_2017.jpg",
+    "category": "Bebidas",
+    "allergens": [],
+    "customizationFields": [
+      { "type": "select", "name": "sodaType", "label": "Tipo de Refresco", "options": ["Coca-Cola", "Sprite", "Fanta"], "required": true }
+    ]
+  },
+  {
+    "id": "TeVerdeFrio",
+    "name": "Té Verde Frío",
+    "description": "Té verde japonés refrescante.",
+    "price": 4.00,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/b/b8/Iced_green_tea.jpg/1280px-Iced_green_tea.jpg",
+    "category": "Bebidas",
+    "allergens": [],
+    "customizationFields": [
+      { "type": "checkbox", "name": "conAzucar", "label": "Con azúcar", "required": false },
+      { "type": "checkbox", "name": "sinAzucar", "label": "Sin azúcar", "required": false }
+    ]
+  },
+
+  // --- Postres (Existente) ---
+  {
+    "id": "MochiFresa",
+    "name": "Mochi de Fresa",
+    "description": "Dulce de arroz japonés relleno de helado de fresa.",
+    "price": 4.00,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/0/0d/Mochi_ice_cream.jpg/1280px-Mochi_ice_cream.jpg",
+    "category": "Postres",
+    "allergens": ["Lácteos", "Gluten"],
+    "customizationFields": []
+  },
+
+  // --- Extras (Existente) ---
+  {
+    "id": "Palillos",
+    "name": "Palillos (1 par)",
+    "description": "Palillos de bambú desechables.",
+    "price": 0.50,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/f/f7/Chopsticks.jpg/1280px-Chopsticks.jpg",
+    "category": "Extras",
+    "allergens": [],
+    "customizationFields": []
+  },
+  {
+    "id": "Rayu",
+    "name": "Rayu (Aceite de Chile)",
+    "description": "Aceite de chile picante para sushi.",
+    "price": 1.00,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/c/c5/Rayu.jpg/1280px-Rayu.jpg",
+    "category": "Extras",
+    "allergens": ["Sésamo"],
+    "customizationFields": []
+  },
+  {
+    "id": "SalsaSoyaExtra",
+    "name": "Salsa de Soya Extra",
+    "description": "Porción adicional de salsa de soya.",
+    "price": 0.75,
+    "image": "https://upload.wikimedia.org/wikipedia/commons/thumb/1/1d/Soy_sauce_in_bowl.jpg/1280px-Soy_sauce_in_bowl.jpg",
+    "category": "Extras",
+    "allergens": ["Soya", "Trigo"],
+    "customizationFields": [
+      { "type": "checkbox", "name": "bajaEnSodio", "label": "Baja en sodio", "required": false }
+    ]
+  }
+];
+
+// Componente para una tarjeta de elemento del menú
+const MenuItemCard = ({ item, quantity, onCardClick, onUpdateSimpleItemQuantity }) => {
+  const isSelected = quantity > 0;
+  // Determine if the item requires opening the detail modal for complex customization
+  // An item requires the detail modal if it has any customization fields defined
+  const hasComplexCustomizations = item.customizationFields && item.customizationFields.length > 0;
+
+  return (
+    <div
+      className={`
+        relative flex flex-col bg-white rounded-2xl shadow-xl m-2 overflow-hidden
+        transition-all duration-300 ease-in-out transform
+        hover:scale-102 hover:shadow-2xl
+        ${isSelected ? 'ring-4 ring-[#d03801] shadow-2xl' : ''}
+      `}
+      // Clicking the card always opens the detail modal, consistent behavior
+      onClick={() => onCardClick(item)}
+    >
+      <img
+        src={item.image}
+        alt={item.name}
+        className="w-full h-40 object-cover rounded-t-2xl"
+        onError={(e) => { e.target.src = 'https://placehold.co/160x160/ffe3bf/333?text=No+Image'; }}
+      />
+      <div className="p-4 flex-1 flex flex-col justify-between">
+        <div>
+          <h3 className="text-xl font-bold text-gray-900 mb-1">{item.name}</h3>
+          <p className="text-sm text-gray-700 mb-2">{item.description}</p>
+        </div>
+        {/* Muestra el precio si está definido */}
+        {item.price && (
+          <p className="text-lg font-extrabold text-[#d03801] mt-2">${item.price.toFixed(2)}</p>
+        )}
+        
+        <div className="mt-4" onClick={(e) => e.stopPropagation()}> {/* Stop propagation for button clicks */}
+          {hasComplexCustomizations ? (
+            // For items with complex customizations, always show "Seleccionar"
+            <button
+              onClick={() => onCardClick(item)} // This will open the detail modal
+              className="w-full bg-[#d03801] hover:bg-[#b02f00] text-white font-bold py-2 px-4 rounded-lg transition duration-300 ease-in-out transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-[#d03801] focus:ring-opacity-75"
+            >
+              Seleccionar
+            </button>
+          ) : (
+            // For simple items, show quantity controls directly on the card
+            <div className="flex items-center justify-center space-x-2">
+              <button
+                onClick={() => onUpdateSimpleItemQuantity(item.id, -1)}
+                className="bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold py-2 px-4 rounded-lg transition duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={quantity === 0}
+              >
+                -
+              </button>
+              <span className="text-xl font-bold text-gray-900 w-8 text-center">{quantity}</span>
+              <button
+                onClick={() => onUpdateSimpleItemQuantity(item.id, 1)}
+                className="bg-[#d03801] hover:bg-[#b02f00] text-white font-bold py-2 px-4 rounded-lg transition duration-300 disabled:opacity-50 disabled:cursor-not-allowed"
+                disabled={item.id === "Palillos" && quantity >= 4} // Specific limit for Palillos
+              >
+                +
+              </button>
+            </div>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
+// Componente para el logo de la marca
+const BrandLogo = () => (
+  <div className="flex justify-center items-center mb-6">
+    <img
+      src="https://upload.wikimedia.org/wikipedia/commons/thumb/a/a7/Sushi_logo.svg/1280px-Sushi_logo.svg.png"
+      alt="Logo del Restaurante Sushi"
+      className="w-20 h-20 rounded-full shadow-lg border-2 border-[#d03801] object-cover"
+      onError={(e) => { e.target.src = 'https://placehold.co/80x80/ffe3bf/333?text=Logo'; }}
+    />
+  </div>
+);
+
+// Componente del Modal del Carrito
+const CartModal = ({ cartItems, total, onClose, onUpdateQuantity, onConfirmOrder }) => {
+  const canConfirmOrder = cartItems.length > 0;
+
+  return (
+    <div className="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 p-4">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-lg p-6 border border-gray-300 relative flex flex-col max-h-[90vh]">
+        <button
+          onClick={onClose}
+          className="absolute top-4 right-4 text-gray-500 hover:text-gray-900 text-2xl font-bold"
+        >
+          &times;
+        </button>
+        <h2 className="text-3xl font-extrabold text-gray-900 mb-6 text-center">Tu Pedido</h2>
+
+        {cartItems.length === 0 ? (
+          <p className="text-gray-700 text-center text-lg flex-grow flex items-center justify-center">Tu carrito está vacío.</p>
+        ) : (
+          <>
+            <div className="flex-grow overflow-y-auto pr-2 mb-6">
+              <ul className="space-y-4">
+                {cartItems.map((item) => (
+                  <li key={item.cartId} className="flex items-center justify-between bg-gray-100 p-3 rounded-lg shadow-sm">
+                    <div className="flex items-center">
+                      <img src={item.image} alt={item.name} className="w-12 h-12 object-cover rounded-md mr-4" />
+                      <div>
+                        <p className="text-gray-900 font-semibold">{item.name}</p>
+                        <p className="text-gray-700 text-sm">${item.price.toFixed(2)} c/u</p>
+                      </div>
+                    </div>
+                    <div className="flex items-center space-x-2">
+                      <button
+                        onClick={() => onUpdateQuantity(item.cartId, -1)}
+                        className="bg-gray-200 hover:bg-gray-300 text-gray-800 font-bold w-8 h-8 rounded-full flex items-center justify-center text-lg transition duration-200 disabled:opacity-50 disabled:cursor-not-allowed"
+                        disabled={item.quantity === 0}
+                      >
+                        -
+                      </button>
+                      <span className="text-gray-900 text-lg font-bold">{item.quantity}</span>
+                      <button
+                        onClick={() => onUpdateQuantity(item.cartId, 1)}
+                        className="bg-[#d03801] hover:bg-[#b02f00] text-white font-bold w-8 h-8 rounded-full flex items-center justify-center text-lg transition duration-200"
+                        disabled={item.id === "Palillos" && item.quantity >= 4}
+                      >
+                        +
+                      </button>
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            <div className="border-t border-gray-300 pt-4 flex justify-between items-center">
+              <p className="text-gray-900 text-2xl font-extrabold">Total:</p>
+              <p className="text-[#d03801] text-3xl font-extrabold">${total.toFixed(2)}</p>
+            </div>
+            <button
+              onClick={onConfirmOrder}
+              className="w-full bg-[#d03801] hover:bg-[#b02f00] text-white font-bold py-3 px-6 rounded-lg mt-6 transition duration-300 ease-in-out transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-[#d03801] focus:ring-opacity-75 disabled:opacity-50 disabled:cursor-not-allowed"
+              disabled={!canConfirmOrder}
+            >
+              Confirmar Pedido
+            </button>
+          </>
+        )}
+      </div>
+    </div>
+  );
+};
+
+// Componente del Modal de Detalle del Platillo
+const DishDetailModal = ({ item, onClose, onAddToCart }) => {
+  // State for dynamic customizations
+  const [selectedOptions, setSelectedOptions] = useState({});
+  const [currentPrice, setCurrentPrice] = useState(item.price || 0);
+
+  useEffect(() => {
+    // Reset selections and price when item changes
+    const initialSelections = {};
+    let basePrice = item.price || 0; // Use item.price as base if it exists
+
+    // Initialize required radio/select options to empty for validation
+    item.customizationFields?.forEach(field => {
+      if (field.type === "radio" || field.type === "select") {
+        initialSelections[field.name] = ""; // Empty string for no selection
+      } else if (field.type === "select-multiple") {
+        initialSelections[field.name] = []; // Empty array for multiple selection
+      } else if (field.type === "checkbox") {
+        initialSelections[field.name] = false;
+      }
+    });
+
+    setSelectedOptions(initialSelections);
+    setCurrentPrice(basePrice);
+  }, [item]);
+
+  useEffect(() => {
+    // Recalculate price whenever selectedOptions change
+    let calculatedPrice = item.price || 0; // Start with base price if any
+
+    item.customizationFields?.forEach(field => {
+      if (field.name === "size" && selectedOptions.size) {
+        // Find the price for the selected size
+        const selectedSizeOption = field.options.find(opt => opt.value === selectedOptions.size);
+        if (selectedSizeOption) {
+          calculatedPrice = selectedSizeOption.price;
+        }
+      } else if (field.name === "rayu" && selectedOptions.rayu) {
+        calculatedPrice += field.price;
+      }
+      // Add logic for other options that might affect price if needed
+    });
+
+    setCurrentPrice(calculatedPrice);
+  }, [selectedOptions, item]);
+
+  const handleOptionChange = (fieldName, value) => {
+    setSelectedOptions(prev => ({
+      ...prev,
+      [fieldName]: value
+    }));
+  };
+
+  const handleCheckboxChange = (fieldName) => {
+    setSelectedOptions(prev => ({
+      ...prev,
+      [fieldName]: !prev[fieldName]
+    }));
+  };
+
+  const handleMultipleSelectChange = (fieldName, value) => {
+    setSelectedOptions(prev => {
+      const currentSelections = prev[fieldName] || [];
+      if (currentSelections.includes(value)) {
+        return { ...prev, [fieldName]: currentSelections.filter(opt => opt !== value) };
+      } else {
+        return { ...prev, [fieldName]: [...currentSelections, value] };
+      }
+    });
+  };
+
+  const handleConfirmAdd = () => {
+    // Validate required fields
+    for (const field of item.customizationFields || []) {
+      if (field.required) {
+        if (!selectedOptions[field.name]) {
+          alert(`Por favor, selecciona ${field.label}.`);
+          return;
+        }
+      }
+      if (field.type === "select-multiple" && field.requiredCount) {
+        if ((selectedOptions[field.name]?.length || 0) < field.requiredCount) {
+          alert(`Por favor, selecciona ${field.requiredCount} sabores para tus ${field.label}.`);
+          return;
+        }
+      }
+    }
+
+    let configuredItem = { ...item };
+    configuredItem.quantity = 1;
+    configuredItem.price = currentPrice;
+
+    let customizations = {};
+    let displayNameParts = [item.name];
+    let cartUniqueIdParts = [item.id];
+
+    item.customizationFields?.forEach(field => {
+      const value = selectedOptions[field.name];
+      if (value) {
+        customizations[field.name] = value;
+        if (field.type === "radio" || field.type === "select") {
+          displayNameParts.push(value);
+          cartUniqueIdParts.push(value);
+        } else if (field.type === "select-multiple") {
+          displayNameParts.push(`(${value.join(', ')})`);
+          cartUniqueIdParts.push(value.sort().join('-'));
+        } else if (field.type === "checkbox" && value) {
+          displayNameParts.push(field.label);
+          cartUniqueIdParts.push(field.name);
+        }
+      }
+    });
+
+    configuredItem.customizations = customizations;
+    configuredItem.name = displayNameParts.join(' ');
+    configuredItem.cartId = cartUniqueIdParts.join('_');
+
+    onAddToCart(configuredItem);
+    onClose();
+  };
+
+  // Determine if "Agregar al Carrito" button should be disabled
+  const isAddToCartDisabled = item.customizationFields?.some(field => {
+    if (field.required && !selectedOptions[field.name]) {
+      return true;
+    }
+    if (field.type === "select-multiple" && field.requiredCount) {
+      if ((selectedOptions[field.name]?.length || 0) < field.requiredCount) {
+        return true;
+      }
+    }
+    return false;
+  });
+
+  return (
+    <div className="fixed inset-0 bg-black bg-opacity-70 flex items-center justify-center z-50 p-4 animate-fade-in">
+      <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl p-6 border border-gray-300 relative transform scale-95 animate-scale-up">
+        <button
+          onClick={onClose}
+          className="absolute top-4 right-4 text-gray-500 hover:text-gray-900 text-2xl font-bold"
+        >
+          &times;
+        </button>
+        <h2 className="text-3xl font-extrabold text-gray-900 mb-4 text-center">{item.name}</h2>
+        
+        <div className="flex flex-col md:flex-row gap-6">
+          <div className="md:w-1/2 flex justify-center items-center">
+            <img
+              src={item.image}
+              alt={item.name}
+              className="w-full h-auto max-h-72 object-cover rounded-lg shadow-md"
+              onError={(e) => { e.target.src = 'https://placehold.co/288x192/ffe3bf/333?text=No+Image'; }}
+            />
+          </div>
+          <div className="md:w-1/2 overflow-y-auto max-h-[50vh] pr-2"> {/* Added overflow-y-auto and max-h */}
+            <p className="text-gray-700 mb-4">{item.description}</p>
+
+            {/* Render customization fields dynamically */}
+            {item.customizationFields?.map((field, index) => (
+              <div key={field.name} className="mb-4 p-3 bg-blue-50 border border-blue-200 rounded-lg">
+                <h3 className="text-lg font-bold text-blue-700 mb-2">
+                  {field.label}{field.required ? ' (Obligatorio)' : ''}:
+                </h3>
+                {field.type === "radio" && (
+                  <div className="flex flex-wrap gap-2">
+                    {field.options.map((option) => (
+                      <button
+                        key={option.value || option}
+                        onClick={() => handleOptionChange(field.name, option.value || option)}
+                        className={`
+                          px-4 py-2 rounded-lg font-semibold transition-colors duration-200
+                          ${selectedOptions[field.name] === (option.value || option) ? 'bg-[#d03801] text-white' : 'bg-gray-200 text-gray-800 hover:bg-gray-300'}
+                        `}
+                      >
+                        {option.label || option}
+                      </button>
+                    ))}
+                  </div>
+                )}
+                {field.type === "checkbox" && (
+                  <label className="flex items-center text-gray-800 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={selectedOptions[field.name] || false}
+                      onChange={() => handleCheckboxChange(field.name)}
+                      className="form-checkbox h-5 w-5 text-[#d03801] accent-[#d03801]"
+                    />
+                    <span className="ml-2">{field.label}</span>
+                  </label>
+                )}
+                {field.type === "select" && (
+                  <select
+                    className="w-full p-2 border border-gray-300 rounded-lg bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#d03801]"
+                    value={selectedOptions[field.name] || ''}
+                    onChange={(e) => handleOptionChange(field.name, e.target.value)}
+                  >
+                    <option value="">-- Selecciona --</option>
+                    {field.options.map(option => (
+                      <option key={option} value={option}>{option}</option>
+                    ))}
+                  </select>
+                )}
+                {field.type === "select-multiple" && (
+                  <>
+                    {Array.from({ length: field.requiredCount }).map((_, idx) => (
+                      <div key={idx} className="mt-2">
+                        <label className="block text-gray-800 text-sm mb-1">Sabor {idx + 1}:</label>
+                        <select
+                          className="w-full p-2 border border-gray-300 rounded-lg bg-white text-gray-900 focus:outline-none focus:ring-2 focus:ring-[#d03801]"
+                          value={selectedOptions[field.name]?.[idx] || ''}
+                          onChange={(e) => {
+                            const newFlavors = [...(selectedOptions[field.name] || [])];
+                            newFlavors[idx] = e.target.value;
+                            handleOptionChange(field.name, newFlavors);
+                          }}
+                        >
+                          <option value="">-- Selecciona --</option>
+                          {field.options.map(option => (
+                            <option key={option} value={option}>{option}</option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+
+        <p className="text-2xl font-extrabold text-[#d03801] text-center mt-6">${currentPrice.toFixed(2)}</p>
+        <button
+          onClick={handleConfirmAdd}
+          className="w-full bg-[#d03801] hover:bg-[#b02f00] text-white font-bold py-3 px-6 rounded-lg mt-6 transition duration-300 ease-in-out transform hover:scale-105 focus:outline-none focus:ring-2 focus:ring-[#d03801] focus:ring-opacity-75 disabled:opacity-50 disabled:cursor-not-allowed"
+          disabled={isAddToCartDisabled}
+        >
+          Agregar al Carrito
+        </button>
+      </div>
+    </div>
+  );
+};
+
+
+// Pantalla del Menú
+const MenuScreen = ({ tableId }) => {
+  const [cart, setCart] = useState([]);
+  const [activeCategory, setActiveCategory] = useState("Rollos Sencillos");
+  const [isCartModalOpen, setIsCartModalOpen] = useState(false);
+  const [isDishDetailModalOpen, setIsDishDetailModalOpen] = useState(false);
+  const [selectedDishForDetail, setSelectedDishForDetail] = useState(null);
+  const [searchTerm, setSearchTerm] = useState('');
+  const [lastActiveCategoryBeforeSearch, setLastActiveCategoryBeforeSearch] = useState("Rollos Sencillos");
+  const [db, setDb] = useState(null);
+  const [auth, setAuth] = useState(null);
+  const [userId, setUserId] = useState(null);
+  const [cartCollectionPath, setCartCollectionPath] = useState(null);
+  const [orderCollectionPath, setOrderCollectionPath] = useState(null);
+
+  // Firestore setup
+  useEffect(() => {
+    // Initialize Firebase
+    const app = initializeApp(firebaseConfig);
+    const dbInstance = getFirestore(app);
+    const authInstance = getAuth(app);
+    setDb(dbInstance);
+    setAuth(authInstance);
+
+    // Sign in anonymously or with custom token
+    const signIn = async () => {
+      try {
+        if (initialAuthToken) {
+          await signInWithCustomToken(authInstance, initialAuthToken);
+        } else {
+          await signInAnonymously(authInstance);
+        }
+      } catch (error) {
+        console.error("Error during authentication:", error);
+      }
+    };
+    signIn();
+
+    // Set up auth state listener
+    const unsubscribe = onAuthStateChanged(authInstance, (user) => {
+      if (user) {
+        const currentUserId = user.uid;
+        setUserId(currentUserId);
+        console.log("Authenticated user ID:", currentUserId);
+        
+        // Define paths for Firestore collections
+        setCartCollectionPath(`/artifacts/${appId}/users/${currentUserId}/carts/${tableId}/items`);
+        setOrderCollectionPath(`/artifacts/${appId}/users/${currentUserId}/orders`);
+
+      } else {
+        console.log("User is signed out or not authenticated.");
+        setUserId(null);
+      }
+    });
+
+    return () => unsubscribe(); // Cleanup auth listener on unmount
+  }, [tableId]);
+
+  // Sync cart with Firestore
+  useEffect(() => {
+    if (!db || !cartCollectionPath) return;
+
+    // Use onSnapshot for real-time updates
+    const unsubscribe = onSnapshot(collection(db, cartCollectionPath), (snapshot) => {
+      const items = [];
+      snapshot.forEach(doc => {
+        items.push({ cartId: doc.id, ...doc.data() });
+      });
+      setCart(items);
+    }, (error) => {
+      console.error("Error listening to cart changes:", error);
+    });
+
+    return () => unsubscribe();
+  }, [db, cartCollectionPath]);
+
+  const categories = [...new Set(sushiMenuData.map(item => item.category))];
+
+  const searchResults = sushiMenuData.filter(item =>
+    item.name.toLowerCase().includes(searchTerm.toLowerCase()) ||
+    item.description.toLowerCase().includes(searchTerm.toLowerCase())
+  );
+
+  let displayedMenu = [];
+  if (searchTerm.trim() !== '') {
+    displayedMenu = searchResults;
+  } else {
+    displayedMenu = sushiMenuData.filter(item => item.category === activeCategory);
+  }
+
+  useEffect(() => {
+    if (searchTerm.trim() !== '') {
+      const currentCategoryContainsResults = searchResults.some(item => item.category === activeCategory);
+      if (searchResults.length > 0 && !currentCategoryContainsResults) {
+        setActiveCategory(searchResults[0].category);
+      } else if (searchResults.length === 0 && activeCategory !== lastActiveCategoryBeforeSearch) {
+        setActiveCategory(lastActiveCategoryBeforeSearch);
+      }
+    } else {
+      setActiveCategory(lastActiveCategoryBeforeSearch);
+    }
+  }, [searchTerm, searchResults, activeCategory, lastActiveCategoryBeforeSearch]);
+
+  const handleCategoryClick = (category) => {
+    setActiveCategory(category);
+    setLastActiveCategoryBeforeSearch(category);
+    setSearchTerm('');
+  };
+
+  const handleOpenDishDetail = (item) => {
+    setSelectedDishForDetail(item);
+    setIsDishDetailModalOpen(true);
+  };
+
+  const handleCloseDishDetail = () => {
+    setIsDishDetailModalOpen(false);
+    setSelectedDishForDetail(null);
+  };
+
+  // Function to add a configured item to the cart (from DishDetailModal)
+  const handleAddItemToCart = async (configuredItem) => {
+    if (!db || !cartCollectionPath) {
+      console.error("Firestore is not initialized.");
+      return;
+    }
+
+    try {
+      const itemRef = doc(db, cartCollectionPath, configuredItem.cartId);
+      const docSnap = await getDoc(itemRef);
+
+      if (docSnap.exists()) {
+        const existingData = docSnap.data();
+        await setDoc(itemRef, { ...existingData, quantity: existingData.quantity + 1 });
+      } else {
+        await setDoc(itemRef, { ...configuredItem, quantity: 1 });
+      }
+      console.log("Item added to Firestore cart successfully.");
+    } catch (e) {
+      console.error("Error adding document to Firestore: ", e);
+    }
+  };
+
+  // Function to update quantity of simple items directly from MenuItemCard
+  const handleUpdateSimpleItemQuantity = async (itemId, delta) => {
+    if (!db || !cartCollectionPath) return;
+    
+    // Find if an uncustomized version of this item already exists in the cart in Firestore
+    const q = query(collection(db, cartCollectionPath), where("id", "==", itemId), where("customizations", "==", {}));
+    const querySnapshot = await getDocs(q);
+
+    if (querySnapshot.size > 0) {
+      const docToUpdate = querySnapshot.docs[0];
+      const existingData = docToUpdate.data();
+      let newQuantity = existingData.quantity + delta;
+
+      if (itemId === "Palillos" && newQuantity > 4) {
+          newQuantity = 4;
+      }
+      
+      if (newQuantity <= 0) {
+        await deleteDoc(doc(db, cartCollectionPath, docToUpdate.id));
+      } else {
+        await setDoc(doc(db, cartCollectionPath, docToUpdate.id), { quantity: newQuantity }, { merge: true });
+      }
+    } else {
+      if (delta > 0) {
+        const itemData = sushiMenuData.find(d => d.id === itemId);
+        if (itemData) {
+          const newItem = {
+            ...itemData,
+            quantity: 1,
+            customizations: {},
+          };
+          await setDoc(doc(db, cartCollectionPath, `${itemData.id}_${Date.now()}`), newItem);
+        }
+      }
+    }
+  };
+  
+  const handleUpdateCartItemQuantity = async (cartId, delta) => {
+    if (!db || !cartCollectionPath) return;
+
+    const itemRef = doc(db, cartCollectionPath, cartId);
+    const docSnap = await getDoc(itemRef);
+    if (docSnap.exists()) {
+        const existingData = docSnap.data();
+        let newQuantity = existingData.quantity + delta;
+        if (existingData.id === "Palillos" && newQuantity > 4) {
+            newQuantity = 4;
+        }
+
+        if (newQuantity <= 0) {
+            await deleteDoc(itemRef);
+        } else {
+            await setDoc(itemRef, { quantity: newQuantity }, { merge: true });
+        }
+    }
+  };
+
+  const handleConfirmOrder = async () => {
+    if (!db || !orderCollectionPath) {
+      console.error("Firestore not initialized.");
+      return;
+    }
+    
+    try {
+      // Create a new order document
+      const newOrder = {
+        tableId: tableId,
+        items: cart,
+        total: totalCart,
+        createdAt: new Date(),
+        status: 'pending'
+      };
+      
+      await addDoc(collection(db, orderCollectionPath), newOrder);
+      
+      // Clear the cart after the order is placed
+      const cartItemsSnapshot = await getDocs(collection(db, cartCollectionPath));
+      const deletePromises = cartItemsSnapshot.docs.map(doc => deleteDoc(doc.ref));
+      await Promise.all(deletePromises);
+
+      setIsCartModalOpen(false);
+      
+      // Show confirmation message
+      alert('¡Tu pedido ha sido enviado con éxito! Puedes seguir el estado de tu pedido en la sección de pedidos.');
+
+    } catch (e) {
+      console.error("Error confirming order:", e);
+      alert('Hubo un error al procesar tu pedido. Por favor, inténtalo de nuevo.');
+    }
+  };
+
+  const totalCart = cart.reduce((sum, cartItem) => {
+    return sum + (cartItem.price * cartItem.quantity);
+  }, 0);
+
+  const totalItemsInCart = cart.reduce((sum, item) => sum + item.quantity, 0);
+
+  return (
+    <div className="min-h-screen bg-[#ffe3bf] p-4 font-sans relative">
+      <header className="bg-white p-4 rounded-b-2xl shadow-md mb-6 border-b border-gray-300">
+        <BrandLogo />
+        <h1 className="text-3xl font-extrabold text-stone-800 text-center mt-4">Menú</h1>
+        <div className="mt-4 px-2">
+          <input
+            type="text"
+            placeholder="Buscar platillo..."
+            className="w-full p-3 border border-gray-300 bg-gray-100 text-gray-900 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#d03801] placeholder-gray-500"
+            value={searchTerm}
+            onChange={(e) => setSearchTerm(e.target.value)}
+          />
+        </div>
+      </header>
+
+      <div className="flex overflow-x-auto pb-4 px-2 mb-6 scrollbar-hide">
+        {categories.map((category) => (
+          <button
+            key={category}
+            onClick={() => handleCategoryClick(category)}
+            className={`
+              flex-shrink-0 px-6 py-2 mx-1 rounded-full text-lg font-semibold
+              transition-all duration-300 ease-in-out
+              ${activeCategory === category
+                ? 'bg-[#d03801] text-white shadow-lg'
+                : 'bg-gray-200 text-gray-700 hover:bg-gray-300'
+              }
+            `}
+          >
+            {category}
+          </button>
+        ))}
+      </div>
+
+      <div className="container mx-auto px-2 pb-20 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+        {displayedMenu.length > 0 ? (
+          displayedMenu.map((item) => (
+            <MenuItemCard
+              key={item.id}
+              item={item}
+              // Calculate total quantity for this item.id across all its instances in the cart
+              quantity={cart.filter(cartItem => cartItem.id === item.id).reduce((sum, ci) => sum + ci.quantity, 0)}
+              onCardClick={handleOpenDishDetail}
+              onUpdateSimpleItemQuantity={handleUpdateSimpleItemQuantity} // Pass the new handler for simple items
+            />
+          ))
+        ) : (
+          <p className="text-gray-700 text-center col-span-full text-lg">No se encontraron platillos en esta categoría o para tu búsqueda.</p>
+        )}
+      </div>
+
+      {totalItemsInCart > 0 && (
+        <button
+          onClick={() => setIsCartModalOpen(true)}
+          className="fixed bottom-6 right-6 bg-[#d03801] hover:bg-[#b02f00] text-white rounded-full w-16 h-16 flex items-center justify-center text-3xl shadow-lg transition-transform duration-300 transform hover:scale-110 z-40"
+          aria-label="Ver carrito"
+        >
+          🍣
+          {totalItemsInCart > 0 && (
+            <span className="absolute top-0 right-0 bg-red-600 text-white text-xs font-bold rounded-full h-6 w-6 flex items-center justify-center -mt-2 -mr-2">
+              {totalItemsInCart}
+            </span>
+          )}
+        </button>
+      )}
+
+      {isCartModalOpen && (
+        <CartModal
+          cartItems={cart}
+          total={totalCart}
+          onClose={() => setIsCartModalOpen(false)}
+          onUpdateQuantity={handleUpdateCartItemQuantity}
+          onConfirmOrder={handleConfirmOrder}
+        />
+      )}
+
+      {isDishDetailModalOpen && selectedDishForDetail && (
+        <DishDetailModal
+          item={selectedDishForDetail}
+          onClose={handleCloseDishDetail}
+          onAddToCart={handleAddItemToCart}
+        />
+      )}
+    </div>
+  );
+};
+
+// Componente principal de la aplicación
+const App = () => {
+  const [scannedTableId, setScannedTableId] = useState('mesa-1');
+
+  useEffect(() => {
+    const urlParams = new URLSearchParams(window.location.search);
+    const mesaParam = urlParams.get('mesa');
+
+    if (mesaParam) {
+      setScannedTableId(mesaParam.toLowerCase());
+    } else {
+      setScannedTableId('mesa-1');
+    }
+
+    const script = document.createElement('script');
+    script.src = 'https://cdn.tailwindcss.com';
+    document.head.appendChild(script);
+
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/service-worker.js')
+          .then(registration => {
+            console.log('Service Worker registrado con éxito:', registration);
+          })
+          .catch(error => {
+            console.error('Fallo el registro del Service Worker:', error);
+          });
+      });
+    }
+  }, []);
+
+  return (
+    <div className="font-inter">
+      <MenuScreen tableId={scannedTableId} />
+    </div>
+  );
+};
+
+export default App;
